@@ -555,6 +555,29 @@
     C: '#8b949e', HTML: '#e34c26', CSS: '#563d7c', TypeScript: '#3178c6',
     Shell: '#89e051', 'Jupyter Notebook': '#DA5B0B'
   };
+  const REPO_CACHE_KEY = 'github_repos_cache_' + USER;
+
+  function readCachedRepos() {
+    try {
+      const raw = localStorage.getItem(REPO_CACHE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.repos) ? parsed.repos : null);
+    } catch {
+      return null;
+    }
+  }
+
+  function writeCachedRepos(repos) {
+    try {
+      localStorage.setItem(REPO_CACHE_KEY, JSON.stringify({
+        savedAt: Date.now(),
+        repos
+      }));
+    } catch {
+      // Ignore storage quota / privacy mode errors
+    }
+  }
 
   function fallbackCard(msg) {
     return `<div class="card fallback"><h3>${esc(msg)}</h3><p>My repositories are available directly on GitHub.</p><a class="btn primary" href="${PROFILE_URL}?tab=repositories" target="_blank" rel="noopener">Open github.com/${USER}</a></div>`;
@@ -570,7 +593,7 @@
       return;
     }
 
-grid.innerHTML = list.slice(0, 12).map(r => {
+    grid.innerHTML = list.slice(0, 12).map(r => {
       const demo = r.homepage ? safeUrl(r.homepage) : null;
       return `
         <article class="card repo">
@@ -601,17 +624,51 @@ grid.innerHTML = list.slice(0, 12).map(r => {
     }).join('');
   }
 
+  const STATIC_REPOS_URL = 'repos.json';
+
+  async function fetchLiveRepos() {
+    const rr = await fetch(`${API}/repos?type=owner&sort=updated&per_page=100`, {
+      headers: { Accept: 'application/vnd.github+json' }
+    });
+    if (!rr.ok) throw new Error('GitHub API ' + rr.status);
+    const repos = await rr.json();
+    if (!Array.isArray(repos)) throw new Error('Invalid GitHub API payload');
+    return repos;
+  }
+
+  // Auto-updated by .github/workflows/update-repos.yml
+  async function fetchStaticRepos() {
+    const rr = await fetch(STATIC_REPOS_URL, { cache: 'no-cache' });
+    if (!rr.ok) throw new Error('repos.json ' + rr.status);
+    const repos = await rr.json();
+    if (!Array.isArray(repos) || !repos.length) throw new Error('repos.json empty');
+    return repos;
+  }
+
   async function loadGitHub() {
-    try {
-      const rr = await fetch(API + '/repos?sort=updated&per_page=100');
-      if (!rr.ok) throw new Error('GitHub API ' + rr.status);
-      const repos = await rr.json();
-      renderRepos(repos);
-    } catch (err) {
-      console.warn('GitHub data unavailable:', err.message);
-      const grid = $('#projects-grid');
-      if (grid) grid.innerHTML = fallbackCard('Live repository data is unavailable right now');
+    const grid = $('#projects-grid');
+    const sources = [
+      ['live GitHub API', fetchLiveRepos],
+      ['repos.json', fetchStaticRepos]
+    ];
+
+    for (const [label, getRepos] of sources) {
+      try {
+        const repos = await getRepos();
+        writeCachedRepos(repos);
+        renderRepos(repos);
+        return;
+      } catch (err) {
+        console.warn(`Repos from ${label} failed:`, err.message);
+      }
     }
+
+    const cached = readCachedRepos();
+    if (cached && cached.length) {
+      renderRepos(cached);
+      return;
+    }
+    if (grid) grid.innerHTML = fallbackCard('Live repository data is unavailable right now');
   }
 
   const FALLBACK_AVATAR = 'data:image/svg+xml,' + encodeURIComponent(
