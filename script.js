@@ -557,6 +557,10 @@
   };
   const REPO_CACHE_KEY = 'github_repos_cache_' + (typeof USER !== 'undefined' && USER ? USER : 'saboor-arif');
 
+  const MANUAL_HOMEPAGES = {
+    'rafique-trading-company-': 'https://saboor-arif.github.io/Rafique-Trading-Company-/'
+  };
+
   function readCachedRepos() {
     try {
       const raw = localStorage.getItem(REPO_CACHE_KEY);
@@ -580,10 +584,11 @@
   }
 
   function fallbackCard(msg) {
+    const ghUser = typeof USER !== 'undefined' && USER ? USER : 'saboor-arif';
     const profileBase = typeof PROFILE_URL !== 'undefined' && PROFILE_URL
       ? PROFILE_URL
-      : `https://github.com/${typeof USER !== 'undefined' && USER ? USER : 'saboor-arif'}`;
-    return `<div class="card fallback"><h3>${esc(msg)}</h3><p>My repositories are available directly on GitHub.</p><a class="btn primary" href="${profileBase}?tab=repositories" target="_blank" rel="noopener">Open github.com/${typeof USER !== 'undefined' && USER ? USER : 'saboor-arif'}</a></div>`;
+      : `https://github.com/${ghUser}`;
+    return `<div class="card fallback"><h3>${esc(msg)}</h3><p>My repositories are available directly on GitHub.</p><a class="btn primary" href="${profileBase}?tab=repositories" target="_blank" rel="noopener">Open github.com/${ghUser}</a></div>`;
   }
 
   const REPO_LANG_COLORS = typeof LANG_COLORS !== 'undefined' ? LANG_COLORS : {
@@ -626,18 +631,17 @@
       if (!repo || typeof repo !== 'object') return repo;
       const key = String(repo.name || repo.html_url || '').trim().toLowerCase();
       const extra = key ? fallbackByKey.get(key) : null;
-      if (!extra) return repo;
-
+      const manualDemo = key ? resolveRepoUrl(MANUAL_HOMEPAGES[key]) : null;
       const liveDemo = resolveRepoUrl(repo.homepage);
-      const jsonDemo = resolveRepoUrl(extra.homepage);
+      const jsonDemo = extra ? resolveRepoUrl(extra.homepage) : null;
 
       return {
-        ...extra,
+        ...(extra || {}),
         ...repo,
-        description: repo.description || extra.description || null,
-        language: repo.language || extra.language || null,
-        homepage: liveDemo || jsonDemo || null,
-        fork: typeof repo.fork === 'boolean' ? repo.fork : Boolean(extra.fork)
+        description: repo.description || extra?.description || null,
+        language: repo.language || extra?.language || null,
+        homepage: liveDemo || jsonDemo || manualDemo || null,
+        fork: typeof repo.fork === 'boolean' ? repo.fork : Boolean(extra?.fork)
       };
     });
   }
@@ -663,7 +667,8 @@
 
     grid.innerHTML = list.slice(0, 12).map(r => {
       const repoUrl = resolveRepoUrl(r.html_url) || '#';
-      const demo = resolveRepoUrl(r.homepage);
+      const repoKey = String(r.name || '').trim().toLowerCase();
+      const demo = resolveRepoUrl(r.homepage) || resolveRepoUrl(MANUAL_HOMEPAGES[repoKey]);
       const langColor = r.language && REPO_LANG_COLORS[r.language] ? REPO_LANG_COLORS[r.language] : '#8b949e';
       const langBadge = r.language
         ? `<span class="repo-lang" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;margin-top:10px;"><span style="width:10px;height:10px;border-radius:50%;background:${escFn(langColor)};display:inline-block;"></span>${escFn(r.language)}</span>`
@@ -743,19 +748,23 @@
       console.warn('Repos from repos.json failed:', err?.message || err);
     }
 
+    if (staticRepos && staticRepos.length) {
+      const mergedStatic = mergeRepoOverrides(staticRepos, []);
+      writeCachedRepos(mergedStatic);
+      renderRepos(mergedStatic);
+    }
+
     try {
       const liveRepos = await fetchLiveRepos();
-      const merged = mergeRepoOverrides(liveRepos, staticRepos);
-      writeCachedRepos(merged);
-      renderRepos(merged);
+      const mergedLive = mergeRepoOverrides(liveRepos, staticRepos);
+      writeCachedRepos(mergedLive);
+      renderRepos(mergedLive);
       return;
     } catch (err) {
       console.warn('Repos from live GitHub API failed:', err?.message || err);
     }
 
     if (staticRepos && staticRepos.length) {
-      writeCachedRepos(staticRepos);
-      renderRepos(staticRepos);
       return;
     }
 
@@ -764,7 +773,6 @@
       renderRepos(cached);
       return;
     }
-
     if (grid) grid.innerHTML = fallbackCard('Live repository data is unavailable right now');
   }
 
@@ -779,6 +787,7 @@
       });
     }
   });
+  
   /* =========================================================
   7B. CERTIFICATES DATA, CARDS & INTERACTIVE LIGHTBOX MODAL
      ========================================================= */
