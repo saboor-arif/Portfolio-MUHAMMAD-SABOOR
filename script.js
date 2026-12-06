@@ -548,14 +548,14 @@
   }
 
 /* =========================================================
-  7. GITHUB API INTEGRATION (PUBLIC REPOSITORIES - UPGRADED CARDS)
-     ========================================================= */
+    7. GITHUB API INTEGRATION (PUBLIC REPOSITORIES - UPGRADED CARDS)
+       ========================================================= */
   const LANG_COLORS = {
     JavaScript: '#f1e05a', Python: '#3572A5', Java: '#b07219', 'C++': '#f34b7d',
     C: '#8b949e', HTML: '#e34c26', CSS: '#563d7c', TypeScript: '#3178c6',
     Shell: '#89e051', 'Jupyter Notebook': '#DA5B0B', Assembly: '#6E4C13'
   };
-  const REPO_CACHE_KEY = 'github_repos_cache_' + USER;
+  const REPO_CACHE_KEY = 'github_repos_cache_' + (typeof USER !== 'undefined' && USER ? USER : 'saboor-arif');
 
   function readCachedRepos() {
     try {
@@ -580,7 +580,10 @@
   }
 
   function fallbackCard(msg) {
-    return `<div class="card fallback"><h3>${esc(msg)}</h3><p>My repositories are available directly on GitHub.</p><a class="btn primary" href="${PROFILE_URL}?tab=repositories" target="_blank" rel="noopener">Open github.com/${USER}</a></div>`;
+    const profileBase = typeof PROFILE_URL !== 'undefined' && PROFILE_URL
+      ? PROFILE_URL
+      : `https://github.com/${typeof USER !== 'undefined' && USER ? USER : 'saboor-arif'}`;
+    return `<div class="card fallback"><h3>${esc(msg)}</h3><p>My repositories are available directly on GitHub.</p><a class="btn primary" href="${profileBase}?tab=repositories" target="_blank" rel="noopener">Open github.com/${typeof USER !== 'undefined' && USER ? USER : 'saboor-arif'}</a></div>`;
   }
 
   const REPO_LANG_COLORS = typeof LANG_COLORS !== 'undefined' ? LANG_COLORS : {
@@ -605,7 +608,41 @@
     }
   }
 
-function renderRepos(repos) {
+  function mergeRepoOverrides(primaryRepos, fallbackRepos) {
+    const fallbackByKey = new Map();
+    if (Array.isArray(fallbackRepos)) {
+      for (const item of fallbackRepos) {
+        if (!item || typeof item !== 'object') continue;
+        const key = String(item.name || item.html_url || '').trim().toLowerCase();
+        if (key) fallbackByKey.set(key, item);
+      }
+    }
+
+    if (!Array.isArray(primaryRepos) || !primaryRepos.length) {
+      return Array.isArray(fallbackRepos) ? fallbackRepos : [];
+    }
+
+    return primaryRepos.map(repo => {
+      if (!repo || typeof repo !== 'object') return repo;
+      const key = String(repo.name || repo.html_url || '').trim().toLowerCase();
+      const extra = key ? fallbackByKey.get(key) : null;
+      if (!extra) return repo;
+
+      const liveDemo = resolveRepoUrl(repo.homepage);
+      const jsonDemo = resolveRepoUrl(extra.homepage);
+
+      return {
+        ...extra,
+        ...repo,
+        description: repo.description || extra.description || null,
+        language: repo.language || extra.language || null,
+        homepage: liveDemo || jsonDemo || null,
+        fork: typeof repo.fork === 'boolean' ? repo.fork : Boolean(extra.fork)
+      };
+    });
+  }
+
+  function renderRepos(repos) {
     const $el = typeof $ === 'function' ? $ : (sel) => document.querySelector(sel);
     const escFn = typeof esc === 'function' ? esc : (str) => String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -688,7 +725,7 @@ function renderRepos(repos) {
 
   // Auto-updated by .github/workflows/update-repos.yml
   async function fetchStaticRepos() {
-    const rr = await fetch(STATIC_REPOS_URL, { cache: 'no-cache' });
+    const rr = await fetch(STATIC_REPOS_URL, { cache: 'no-store' });
     if (!rr.ok) throw new Error('repos.json ' + rr.status);
     const repos = await rr.json();
     if (!Array.isArray(repos) || !repos.length) throw new Error('repos.json empty');
@@ -698,20 +735,28 @@ function renderRepos(repos) {
   async function loadGitHub() {
     const $el = typeof $ === 'function' ? $ : (sel) => document.querySelector(sel);
     const grid = $el('#projects-grid');
-    const sources = [
-      ['repos.json', fetchStaticRepos],
-      ['live GitHub API', fetchLiveRepos]
-    ];
 
-    for (const [label, getRepos] of sources) {
-      try {
-        const repos = await getRepos();
-        writeCachedRepos(repos);
-        renderRepos(repos);
-        return;
-      } catch (err) {
-        console.warn(`Repos from ${label} failed:`, err?.message || err);
-      }
+    let staticRepos = null;
+    try {
+      staticRepos = await fetchStaticRepos();
+    } catch (err) {
+      console.warn('Repos from repos.json failed:', err?.message || err);
+    }
+
+    try {
+      const liveRepos = await fetchLiveRepos();
+      const merged = mergeRepoOverrides(liveRepos, staticRepos);
+      writeCachedRepos(merged);
+      renderRepos(merged);
+      return;
+    } catch (err) {
+      console.warn('Repos from live GitHub API failed:', err?.message || err);
+    }
+
+    if (staticRepos && staticRepos.length) {
+      writeCachedRepos(staticRepos);
+      renderRepos(staticRepos);
+      return;
     }
 
     const cached = readCachedRepos();
@@ -719,6 +764,7 @@ function renderRepos(repos) {
       renderRepos(cached);
       return;
     }
+
     if (grid) grid.innerHTML = fallbackCard('Live repository data is unavailable right now');
   }
 
