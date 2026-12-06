@@ -547,13 +547,13 @@
     els.forEach(e => io.observe(e));
   }
 
-  /* =========================================================
+/* =========================================================
   7. GITHUB API INTEGRATION (PUBLIC REPOSITORIES - UPGRADED CARDS)
      ========================================================= */
   const LANG_COLORS = {
     JavaScript: '#f1e05a', Python: '#3572A5', Java: '#b07219', 'C++': '#f34b7d',
     C: '#8b949e', HTML: '#e34c26', CSS: '#563d7c', TypeScript: '#3178c6',
-    Shell: '#89e051', 'Jupyter Notebook': '#DA5B0B'
+    Shell: '#89e051', 'Jupyter Notebook': '#DA5B0B', Assembly: '#6E4C13'
   };
   const REPO_CACHE_KEY = 'github_repos_cache_' + USER;
 
@@ -583,20 +583,57 @@
     return `<div class="card fallback"><h3>${esc(msg)}</h3><p>My repositories are available directly on GitHub.</p><a class="btn primary" href="${PROFILE_URL}?tab=repositories" target="_blank" rel="noopener">Open github.com/${USER}</a></div>`;
   }
 
-  function renderRepos(repos) {
-    const grid = $('#projects-grid');
+  const REPO_LANG_COLORS = typeof LANG_COLORS !== 'undefined' ? LANG_COLORS : {
+    JavaScript: '#f1e05a', Python: '#3572A5', Java: '#b07219', 'C++': '#f34b7d',
+    C: '#8b949e', HTML: '#e34c26', CSS: '#563d7c', TypeScript: '#3178c6',
+    Shell: '#89e051', 'Jupyter Notebook': '#DA5B0B', Assembly: '#6E4C13'
+  };
+
+  function resolveRepoUrl(val) {
+    if (!val || typeof val !== 'string') return null;
+    const trimmed = val.trim();
+    if (!trimmed) return null;
+    if (typeof safeUrl === 'function') {
+      const checked = safeUrl(trimmed);
+      if (checked) return checked;
+    }
+    try {
+      const parsed = new URL(trimmed, window.location.href);
+      return ['http:', 'https:'].includes(parsed.protocol) ? parsed.href : null;
+    } catch {
+      return null;
+    }
+  }
+
+function renderRepos(repos) {
+    const $el = typeof $ === 'function' ? $ : (sel) => document.querySelector(sel);
+    const escFn = typeof esc === 'function' ? esc : (str) => String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+    const grid = $el('#projects-grid');
     if (!grid) return;
 
-    const list = repos.filter(r => !r.fork).concat(repos.filter(r => r.fork));
+    const safeRepos = Array.isArray(repos) ? repos : [];
+    const list = safeRepos.filter(r => !r.fork).concat(safeRepos.filter(r => r.fork));
     if (!list.length) {
       grid.innerHTML = fallbackCard('No public repositories to show yet');
       return;
     }
 
     grid.innerHTML = list.slice(0, 12).map(r => {
-      const demo = r.homepage ? safeUrl(r.homepage) : null;
+      const repoUrl = resolveRepoUrl(r.html_url) || '#';
+      const demo = resolveRepoUrl(r.homepage);
+      const langColor = r.language && REPO_LANG_COLORS[r.language] ? REPO_LANG_COLORS[r.language] : '#8b949e';
+      const langBadge = r.language
+        ? `<span class="repo-lang" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;margin-top:10px;"><span style="width:10px;height:10px;border-radius:50%;background:${escFn(langColor)};display:inline-block;"></span>${escFn(r.language)}</span>`
+        : '';
+
       return `
-        <article class="card repo">
+        <article class="card repo" data-repo-url="${escFn(repoUrl)}" style="cursor:pointer;">
           <div>
             <div class="repo-top-bar">
               <span class="repo-folder-ico" aria-hidden="true">
@@ -605,29 +642,42 @@
                 </svg>
               </span>
             </div>
-            <h3 style="margin-top:14px;"><a href="${esc(r.html_url)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${esc(r.name)}</a></h3>
+            <h3 style="margin-top:14px;"><a href="${escFn(repoUrl)}" target="_blank" rel="noopener" style="text-decoration:none;color:inherit">${escFn(r.name || 'Untitled Repository')}</a></h3>
+            ${langBadge}
           </div>
-          <p class="desc">${esc(r.description || 'Repository hosted on GitHub — open source implementation and code documentation.')}</p>
+          <p class="desc">${escFn(r.description || 'Repository hosted on GitHub — open source implementation and code documentation.')}</p>
           <div>
-            <div class="meta">
-              ${r.language ? `<span class="lang"><i class="dot" style="background:${LANG_COLORS[r.language] || 'var(--accent)'}"></i>${esc(r.language)}</span>` : ''}
-              <span title="Stars">★ ${r.stargazers_count}</span>
-              <span title="Forks">⑂ ${r.forks_count}</span>
-              <span>Updated ${fmtDate(r.pushed_at || r.updated_at)}</span>
-            </div>
-            <div class="repo-links" style="margin-top:12px;">
-              <a href="${esc(r.html_url)}" target="_blank" rel="noopener">Source Code ↗</a>
-              ${demo ? `<a class="repo-demo-btn" href="${esc(demo)}" target="_blank" rel="noopener">Live Demo ↗</a>` : ''}
+            <div class="repo-links" style="margin-top:12px;padding-top:12px;border-top:1px solid rgba(255,255,255,0.08);display:flex;align-items:center;justify-content:space-between;gap:12px;">
+              <a href="${escFn(repoUrl)}" target="_blank" rel="noopener" style="display:inline-flex;align-items:center;gap:6px;text-decoration:none;">
+                <span aria-hidden="true">&lt;/&gt;</span>
+                <span>Code</span>
+              </a>
+              ${demo ? `<a class="repo-demo-btn" href="${escFn(demo)}" target="_blank" rel="noopener" style="margin-left:auto;text-decoration:none;">Live site</a>` : ''}
             </div>
           </div>
         </article>`;
     }).join('');
+
+    if (!grid.dataset.cardClickBound) {
+      grid.dataset.cardClickBound = 'true';
+      grid.addEventListener('click', (e) => {
+        const link = e.target.closest('a');
+        if (link) return;
+        const card = e.target.closest('article.card.repo');
+        const url = card?.dataset?.repoUrl;
+        if (url && url !== '#') {
+          window.open(url, '_blank', 'noopener');
+        }
+      });
+    }
   }
 
   const STATIC_REPOS_URL = 'repos.json';
 
   async function fetchLiveRepos() {
-    const rr = await fetch(`${API}/repos?type=owner&sort=updated&per_page=100`, {
+    const ghUser = typeof USER !== 'undefined' && USER ? USER : 'saboor-arif';
+    const apiBase = typeof API !== 'undefined' && API ? API : `https://api.github.com/users/${ghUser}`;
+    const rr = await fetch(`${apiBase}/repos?type=owner&sort=updated&per_page=100`, {
       headers: { Accept: 'application/vnd.github+json' }
     });
     if (!rr.ok) throw new Error('GitHub API ' + rr.status);
@@ -646,10 +696,11 @@
   }
 
   async function loadGitHub() {
-    const grid = $('#projects-grid');
+    const $el = typeof $ === 'function' ? $ : (sel) => document.querySelector(sel);
+    const grid = $el('#projects-grid');
     const sources = [
-      ['live GitHub API', fetchLiveRepos],
-      ['repos.json', fetchStaticRepos]
+      ['repos.json', fetchStaticRepos],
+      ['live GitHub API', fetchLiveRepos]
     ];
 
     for (const [label, getRepos] of sources) {
@@ -659,7 +710,7 @@
         renderRepos(repos);
         return;
       } catch (err) {
-        console.warn(`Repos from ${label} failed:`, err.message);
+        console.warn(`Repos from ${label} failed:`, err?.message || err);
       }
     }
 
@@ -675,11 +726,13 @@
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#21262d"/><text x="100" y="118" font-family="sans-serif" font-size="64" font-weight="700" text-anchor="middle" fill="#2ea043">MSA</text></svg>'
   );
   ['#hero-avatar', '#intro-avatar'].forEach(sel => {
-    $(sel)?.addEventListener('error', function () {
-      if (this.src !== FALLBACK_AVATAR) this.src = FALLBACK_AVATAR;
-    });
+    const img = document.querySelector(sel);
+    if (img) {
+      img.addEventListener('error', function () {
+        if (this.src !== FALLBACK_AVATAR) this.src = FALLBACK_AVATAR;
+      });
+    }
   });
-
   /* =========================================================
   7B. CERTIFICATES DATA, CARDS & INTERACTIVE LIGHTBOX MODAL
      ========================================================= */
